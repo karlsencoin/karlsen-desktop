@@ -86,6 +86,10 @@ jobs:
       run:
         shell: bash
     steps:
+      # The wallet submodule must have the same line endings on Windows
+      - name: Keep line endings
+        run: git config --global core.autocrlf false
+
       - uses: actions/checkout@v7
         with:
           submodules: recursive

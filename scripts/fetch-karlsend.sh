@@ -28,7 +28,14 @@ elif [[ -n "${KARLSEND_URL:-}" ]]; then
     exit 1
   fi
   case "$KARLSEND_URL" in
-    *.zip) unzip -q "$TMP/pkg" -d "$TMP/x" ;;
+    *.zip)
+      mkdir -p "$TMP/x"
+      if command -v unzip >/dev/null; then
+        unzip -q "$TMP/pkg" -d "$TMP/x"
+      else
+        # Git Bash on Windows has no unzip; the tar.exe of Windows opens zip archives
+        "$(cygpath -S)/tar.exe" -xf "$(cygpath -w "$TMP/pkg")" -C "$(cygpath -w "$TMP/x")"
+      fi ;;
     *.tar.gz|*.tgz) mkdir -p "$TMP/x" && tar -xzf "$TMP/pkg" -C "$TMP/x" ;;
     *) mkdir -p "$TMP/x" && mv "$TMP/pkg" "$TMP/x/karlsend${EXT}" ;;
   esac
