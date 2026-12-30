@@ -4,7 +4,7 @@ ui/public/wallet/
 ui/public/karlsen-wasm/
 src-tauri/target/
 src-tauri/gen/
-src-tauri/binaries/karlsend-*
+src-tauri/binaries/
 .env
 *.env
 *.toml.local

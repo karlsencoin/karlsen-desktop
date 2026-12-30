@@ -86,3 +86,14 @@ export function formatFeeTime(b: { estimatedSeconds: number } | null): string | 
   if (!b) return undefined;
   return b.estimatedSeconds < 1 ? "Inclusion in under 1 second" : `Inclusion in ~${formatDuration(b.estimatedSeconds)}`;
 }
+
+/** Sizes as file managers show them: 1 KB = 1024 bytes. */
+export function formatBytes(bytes: number): string {
+  const units = ["B", "KB", "MB", "GB", "TB"];
+  let i = 0;
+  while (bytes >= 1024 && i < units.length - 1) {
+    bytes /= 1024;
+    i++;
+  }
+  return `${bytes.toFixed(i < 2 || bytes >= 100 ? 0 : 1)} ${units[i]}`;
+}

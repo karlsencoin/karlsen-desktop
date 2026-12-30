@@ -13,14 +13,17 @@ Kaspa NG is used.
 ```
 Karlsen Desktop (Tauri 2)
 ├─ src-tauri/  Rust backend
-│   ├─ node.rs      karlsend sidecar: auto-start, auto-restart with backoff,
-│   │               graceful stop (SIGTERM → kill), log capture, delete & resync
-│   ├─ settings.rs  JSON settings → karlsend command line
+│   ├─ node.rs      karlsend sidecar: start, stop, restart with backoff, log capture
+│   ├─ chain.rs     deletion of the chain data for a new sync, refused while a node uses it
+│   ├─ parse.rs     sync progress, UPnP result and errors from karlsend's log
+│   ├─ settings.rs  checked JSON settings → karlsend command line
+│   ├─ links.rs     web pages which may be opened in the system browser
+│   ├─ update.rs    notice about a newer release (nothing is installed)
 │   └─ lib.rs       Tauri commands, tray icon, single instance, shutdown hook
 ├─ ui/         React frontend
 │   ├─ Dashboard    node metrics over wRPC Borsh (127.0.0.1:43110) via the Karlsen WASM SDK
 │   ├─ Wallet tab   embedded karlsen-web-wallet (git submodule, served at /wallet/)
-│   ├─ Settings     data folder, ports, UPnP, UTXO index, tray, resync
+│   ├─ Settings     data folder, ports, UPnP, UTXO index, tray, start at login, resync
 │   └─ KARLSEND     live node log console
 └─ wallet/     git submodule → karlsencoin/karlsen-web-wallet
                (the same code also runs on wallet.karlsencoin.org)
@@ -37,12 +40,18 @@ Requirements: Rust stable, Node 20+, Tauri 2 system deps
 ```bash
 git clone --recursive https://github.com/karlsencoin/karlsen-desktop
 cd karlsen-desktop
-scripts/fetch-karlsend.sh /path/to/karlsend    # or KARLSEND_URL=<rusty-karlsen v3.3.1 release asset; binary reports "karlsend 3.3.0">
-scripts/build-wallet.sh
+scripts/fetch-karlsend.sh /path/to/karlsend    # or KARLSEND_URL + KARLSEND_SHA256 of a rusty-karlsen release
+scripts/fetch-vcruntime.sh                     # Windows only
+KARLSEN_WASM_DIR=/path/to/karlsen-wasm scripts/build-wallet.sh   # SDK, see wallet/README.md
 npm --prefix ui ci
 cargo install tauri-cli --version "^2" --locked
 cd src-tauri && cargo tauri dev                # or: cargo tauri build
 ```
+
+Tests: `cargo test` in `src-tauri/`, `npm test` in `ui/` and `wallet/`.
+
+The installers of a release are built by `.github/workflows/release.yml` from pinned inputs: the karlsend release
+(SHA-256), the commit of the SDK and the commit of the wallet submodule.
 
 ## Default ports
 
@@ -52,15 +61,12 @@ cd src-tauri && cargo tauri dev                # or: cargo tauri build
 | wRPC Borsh (dashboard + wallet) | 127.0.0.1:43110 |
 | P2P | 0.0.0.0:42111 |
 
+## Security notes
+
+- RPC listens on this computer only, unless you change it and confirm that in a system dialog.
+- The window can not open other web pages; links go to the system browser if they are on a fixed list.
+- Report security issues privately to the Karlsen team rather than in public issues.
+
 ## License
 
 ISC
-
-## Wallet submodule (one-time setup)
-
-The wallet repo must be pushed first, then:
-
-```bash
-git submodule add https://github.com/karlsencoin/karlsen-web-wallet wallet
-git commit -m "Add karlsen-web-wallet submodule"
-```

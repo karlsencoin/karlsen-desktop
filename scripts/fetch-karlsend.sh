@@ -4,7 +4,7 @@
 #
 # Usage:
 #   scripts/fetch-karlsend.sh /path/to/karlsend            # use a local build
-#   KARLSEND_URL=https://.../karlsend.zip scripts/fetch-karlsend.sh   # download a release archive
+#   KARLSEND_URL=https://.../karlsend.zip KARLSEND_SHA256=<hex> scripts/fetch-karlsend.sh   # a release archive
 set -euo pipefail
 
 cd "$(dirname "$0")/.."
@@ -17,9 +17,16 @@ mkdir -p src-tauri/binaries
 if [[ $# -ge 1 ]]; then
   cp "$1" "$DEST"
 elif [[ -n "${KARLSEND_URL:-}" ]]; then
+  # A download is never used unchecked
+  [[ "${KARLSEND_SHA256:-}" =~ ^[0-9a-f]{64}$ ]] || { echo "Set KARLSEND_SHA256 to the SHA-256 of the archive." >&2; exit 1; }
   TMP="$(mktemp -d)"
   trap 'rm -rf "$TMP"' EXIT
   curl -fsSL "$KARLSEND_URL" -o "$TMP/pkg"
+  actual="$(sha256sum "$TMP/pkg" | cut -d' ' -f1)"
+  if [[ "$actual" != "$KARLSEND_SHA256" ]]; then
+    echo "REFUSED: $KARLSEND_URL has SHA-256 $actual, expected $KARLSEND_SHA256" >&2
+    exit 1
+  fi
   case "$KARLSEND_URL" in
     *.zip) unzip -q "$TMP/pkg" -d "$TMP/x" ;;
     *.tar.gz|*.tgz) mkdir -p "$TMP/x" && tar -xzf "$TMP/pkg" -C "$TMP/x" ;;
@@ -29,7 +36,7 @@ elif [[ -n "${KARLSEND_URL:-}" ]]; then
   [[ -n "$BIN" ]] || { echo "karlsend${EXT} not found in archive" >&2; exit 1; }
   cp "$BIN" "$DEST"
 else
-  echo "Give a local karlsend path or set KARLSEND_URL (rusty-karlsen v3.3.1 release asset; its binary reports \"karlsend 3.3.0\")." >&2
+  echo "Give a local karlsend path or set KARLSEND_URL (a rusty-karlsen release archive)." >&2
   exit 1
 fi
 

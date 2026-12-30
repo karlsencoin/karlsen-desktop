@@ -1,0 +1,4 @@
+# The shell scripts and checksums need LF on Windows too
+* text=auto eol=lf
+*.png binary
+*.ico binary

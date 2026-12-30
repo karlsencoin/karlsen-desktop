@@ -1,35 +1,55 @@
 import { useEffect, useState } from "react";
 import { backend, type NodeStatus, type Settings } from "./backend";
 
+/** List values are edited as text and split when saving; splitting while typing would eat the spaces. */
+const splitList = (text: string) => text.split(/[\s,]+/).filter(Boolean);
+const splitArgs = (text: string) => text.split(/\s+/).filter(Boolean);
+
 export function SettingsPage({ status, onSaved }: { status: NodeStatus | null; onSaved: (s: Settings) => void }) {
   const [s, setS] = useState<Settings | null>(null);
+  const [peers, setPeers] = useState("");
+  const [args, setArgs] = useState("");
   const [dirty, setDirty] = useState(false);
+  const [busy, setBusy] = useState(false);
   const [msg, setMsg] = useState<string | null>(null);
+  const [error, setError] = useState<string | null>(null);
 
-  useEffect(() => { backend.getSettings().then(setS); }, []);
-  if (!s) return <div className="page">Loading…</div>;
+  const show = (v: Settings) => {
+    setS(v);
+    setPeers(v.bootstrapPeers.join(" "));
+    setArgs(v.extraArgs.join(" "));
+    setDirty(false);
+  };
+  useEffect(() => { backend.getSettings().then(show, (e) => setError(String(e))); }, []);
+  if (!s) return <div className="page">{error ? <div className="node-error">{error}</div> : "Loading…"}</div>;
 
   const set = <K extends keyof Settings>(k: K, v: Settings[K]) => { setS({ ...s, [k]: v }); setDirty(true); };
 
-  const save = async (restart: boolean) => {
-    await backend.saveSettings(s);
-    onSaved(s);
-    setDirty(false);
-    if (restart) await backend.restart();
-    setMsg(restart ? "Saved, node restarted." : "Saved. Node changes apply on next restart.");
-  };
-
-  const resync = async () => {
-    const ok = window.confirm(
-      `This stops the node, deletes the downloaded blockchain data in\n${status?.dataDir || "the data folder"}\nand syncs again from scratch.\n\n` +
-        "This is the same folder karlsend uses when started on its own, so a separately run node loses its chain data too.\n\n" +
-        "Your wallet is NOT affected. Continue?",
-    );
-    if (ok) {
-      await backend.deleteAndResync();
-      setMsg("Chain data deleted, resync started.");
+  const run = async (action: () => Promise<string | null>) => {
+    setBusy(true);
+    setMsg(null);
+    setError(null);
+    try {
+      setMsg(await action());
+    } catch (e) {
+      setError(String(e));
+    } finally {
+      setBusy(false);
     }
   };
+
+  const save = (restart: boolean) => run(async () => {
+    const stored = await backend.saveSettings({ ...s, bootstrapPeers: splitList(peers), extraArgs: splitArgs(args) });
+    if (!stored) return "Not saved.";
+    show(stored);
+    onSaved(stored);
+    if (!restart) return "Saved. Node changes apply on next restart.";
+    setMsg("Saved, restarting the node…");
+    await backend.restart();
+    return "Saved, node restarted.";
+  });
+
+  const resync = () => run(() => backend.deleteAndResync());
 
   return (
     <div className="page settings">
@@ -51,6 +71,9 @@ export function SettingsPage({ status, onSaved }: { status: NodeStatus | null; o
           not want that; your node and wallet keep working either way. The KARLSEN tab shows whether other nodes can reach you.
         </p>
         <label><input type="checkbox" checked={s.runInBackground} onChange={(e) => set("runInBackground", e.target.checked)} /> Keep running in the system tray when the window is closed</label>
+        <label><input type="checkbox" checked={s.startWithSystem} onChange={(e) => set("startWithSystem", e.target.checked)} /> Start Karlsen Desktop in the system tray when I log in to this computer</label>
+        <label><input type="checkbox" checked={s.checkForUpdates} onChange={(e) => set("checkForUpdates", e.target.checked)} /> Tell me when a new version is available (asks GitHub once a day, installs nothing)</label>
+        <p className="help">A node that runs all the time helps the network most and is always in sync when you need it.</p>
       </section>
 
       <section>
@@ -60,22 +83,23 @@ export function SettingsPage({ status, onSaved }: { status: NodeStatus | null; o
           <span>wRPC (Borsh)</span><input value={s.rpcListenBorsh} onChange={(e) => set("rpcListenBorsh", e.target.value)} />
           <span>P2P</span><input value={s.p2pListen} onChange={(e) => set("p2pListen", e.target.value)} />
           <span>Bootstrap peers</span>
-          <input value={s.bootstrapPeers.join(" ")} onChange={(e) => set("bootstrapPeers", e.target.value.split(/[\s,]+/).filter(Boolean))} />
+          <input aria-label="Bootstrap peers" value={peers} onChange={(e) => { setPeers(e.target.value); setDirty(true); }} />
           <span>Extra arguments</span>
-          <input value={s.extraArgs.join(" ")} onChange={(e) => set("extraArgs", e.target.value.split(/\s+/).filter(Boolean))} />
+          <input aria-label="Extra arguments" value={args} onChange={(e) => { setArgs(e.target.value); setDirty(true); }} />
         </div>
         <p className="help">Binding RPC to 0.0.0.0 exposes your node's RPC to your network. Keep 127.0.0.1 unless you know you need it.</p>
       </section>
 
       <div className="actions">
-        <button disabled={!dirty} onClick={() => save(false)}>Save</button>
-        <button className="primary" disabled={!dirty} onClick={() => save(true)}>Save & restart node</button>
+        <button disabled={!dirty || busy} onClick={() => save(false)}>Save</button>
+        <button className="primary" disabled={!dirty || busy} onClick={() => save(true)}>Save & restart node</button>
         {msg && <span className="hint">{msg}</span>}
       </div>
+      {error && <div className="node-error settings-error">{error}</div>}
 
       <section>
         <h2>Maintenance</h2>
-        <button className="danger" onClick={resync}>Delete chain data and resync</button>
+        <button className="danger" disabled={busy} onClick={resync}>Delete chain data and resync</button>
       </section>
     </div>
   );

@@ -9,7 +9,7 @@ export function LogConsole() {
   const box = useRef<HTMLPreElement>(null);
 
   useEffect(() => {
-    backend.logs().then(setLines);
+    backend.logs().then(setLines, () => {});
     const un = backend.onLog((line) =>
       setLines((prev) => {
         const next = prev.length >= MAX_LINES ? prev.slice(prev.length - MAX_LINES + 1) : prev.slice();
@@ -32,7 +32,7 @@ export function LogConsole() {
       </div>
       <pre ref={box} className="log">
         {lines.map((l, i) => (
-          <div key={i} className={l.includes("[ERR]") ? "log-err" : l.includes("[WRN]") ? "log-warn" : l.startsWith("DESKTOP:") ? "log-desktop" : ""}>{l}</div>
+          <div key={i} className={l.includes("[ERROR]") ? "log-err" : l.includes("[WARN ]") ? "log-warn" : l.startsWith("DESKTOP:") ? "log-desktop" : ""}>{l}</div>
         ))}
       </pre>
     </div>

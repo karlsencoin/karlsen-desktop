@@ -59,6 +59,7 @@ function servePrebuiltPublic(): Plugin {
 
 export default defineConfig({
   plugins: [servePrebuiltPublic(), react()],
+  define: { __APP_VERSION__: JSON.stringify(JSON.parse(fs.readFileSync("package.json", "utf8")).version) },
   clearScreen: false,
   server: { port: 5174, strictPort: true },
   build: { target: "es2022", outDir: "dist", emptyOutDir: true },

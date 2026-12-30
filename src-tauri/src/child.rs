@@ -21,7 +21,7 @@ pub enum ChildEvent {
     Terminated(Option<i32>),
 }
 
-#[derive(Clone)]
+#[derive(Debug, Clone)]
 pub struct NodeChild(Arc<SharedChild>);
 
 impl NodeChild {
@@ -31,6 +31,14 @@ impl NodeChild {
 
     pub fn kill(&self) -> io::Result<()> {
         self.0.kill()
+    }
+
+    /// Asks the process to end (SIGTERM). Windows has no such signal, there it is killed.
+    pub fn terminate(&self) -> io::Result<()> {
+        #[cfg(unix)]
+        return shared_child::unix::SharedChildExt::send_signal(&*self.0, libc::SIGTERM);
+        #[cfg(not(unix))]
+        self.kill()
     }
 }
 

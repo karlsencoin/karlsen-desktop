@@ -1,8 +1,8 @@
 import { useEffect, useRef, useState } from "react";
-import { openUrl } from "@tauri-apps/plugin-opener";
-import { backend, type BlockRewardInfo, type NodeStatus, type Settings } from "./backend";
+import { backend, type BlockRewardInfo, type DiskInfo, type NodeStatus, type Settings } from "./backend";
 import { NodeRpc, type ChainInfo, type NodeMetrics } from "./rpc";
 import {
+  formatBytes,
   formatDifficulty,
   formatDuration,
   formatFeeRate,
@@ -20,6 +20,9 @@ import {
 const POLL_MS = 2000;
 /** Supply and fee estimates change slowly; poll them less often. */
 const CHAIN_POLL_MS = 10_000;
+const DISK_POLL_MS = 60_000;
+/** Values older than this are not shown as current. */
+const STALE_MS = 10_000;
 /** Block detail page on the explorer; the block hash is appended. */
 const EXPLORER_BLOCK_URL = "https://explorer.karlsencoin.org/blocks/";
 /**
@@ -43,8 +46,12 @@ const MAX_TIPS = 6;
 export const LINKS = [
   { label: "Karlsen Graph Interface (KGI)", url: "https://kgi.karlsencoin.org/" },
   { label: "Block Explorer", url: "https://explorer.karlsencoin.org/" },
+  { label: "KarlsenX Exchange", url: "https://x.karlsencoin.org/" },
+  { label: "Karlsen AI", url: "https://ai.karlsencoin.org/" },
   { label: "Web Wallet", url: "https://wallet.karlsencoin.org/" },
   { label: "Website", url: "https://karlsencoin.org/" },
+  { label: "Discord", url: "https://discord.gg/QyrvshRBJV" },
+  { label: "Telegram", url: "https://t.me/KarlsenCoin" },
   { label: "Source Code", url: "https://github.com/karlsencoin" },
 ];
 
@@ -61,7 +68,7 @@ function Tile({ label, value, title, sub }: { label: string; value: string; titl
 function open(url: string) {
   return (e: React.MouseEvent) => {
     e.preventDefault();
-    openUrl(url);
+    void backend.openExternal(url).catch((err) => console.warn("link refused", url, err));
   };
 }
 
@@ -100,9 +107,35 @@ function p2pPort(listen: string | undefined): string {
 function syncLabel(m: NodeMetrics | null): string {
   if (!m) return "WAITING…";
   if (m.isSynced) return "SYNCED";
+  // Nothing received yet: the time of the first block of the chain would say "1900 days behind"
+  if (m.headerCount === 0n) return m.peers === 0 ? "CONNECTING…" : "SYNCING…";
   const behindSecs = Math.max(0, (Date.now() - Number(m.pastMedianTime)) / 1000);
   const days = behindSecs / 86400;
   return days >= 1 ? `SYNCING (${days.toFixed(1)} d behind)` : `SYNCING (${Math.round(behindSecs / 60)} min behind)`;
+}
+
+/** Progress of the download, shown until the node is synced. */
+function SyncBar({ status }: { status: NodeStatus }) {
+  const sync = status.sync;
+  if (!sync) return null;
+  return (
+    <div className="sync">
+      <div className="sync-text">
+        <span>{sync.step}{sync.percent != null && `: ${sync.percent} %`}</span>
+        <span>{sync.etaSecs != null && sync.percent !== 100 && `about ${formatDuration(Math.max(60, sync.etaSecs))} left for this step`}</span>
+      </div>
+      <progress max={100} value={sync.percent ?? undefined} />
+      <div className="help">
+        The first sync downloads the recent chain in several steps and can take from minutes to hours. You can use the wallet
+        in the meantime.
+      </div>
+    </div>
+  );
+}
+
+/** All three fee levels are the same while blocks have room. */
+function sameFees(c: ChainInfo): boolean {
+  return !!c.lowFee && c.lowFee.feerate === c.normalFee?.feerate && c.lowFee.feerate === c.priorityFee?.feerate;
 }
 
 export function Dashboard({ status, rpcUrl, settings }: { status: NodeStatus | null; rpcUrl: string; settings: Settings | null }) {
@@ -110,19 +143,38 @@ export function Dashboard({ status, rpcUrl, settings }: { status: NodeStatus | n
   const [rpcError, setRpcError] = useState<string | null>(null);
   const [chain, setChain] = useState<ChainInfo | null>(null);
   const [reward, setReward] = useState<BlockRewardInfo | null>(null);
+  const [disk, setDisk] = useState<DiskInfo | null>(null);
+  const [busy, setBusy] = useState(false);
+  const [actionError, setActionError] = useState<string | null>(null);
   const rpc = useRef<NodeRpc | null>(null);
+
+  const act = async (action: () => Promise<void>) => {
+    setBusy(true);
+    setActionError(null);
+    try {
+      await action();
+    } catch (e) {
+      setActionError(String(e));
+    } finally {
+      setBusy(false);
+    }
+  };
 
   useEffect(() => {
     rpc.current = new NodeRpc(rpcUrl);
     let alive = true;
+    let last = Date.now();
     const tick = async () => {
       if (status?.state !== "running") {
         setMetrics(null);
         return;
       }
+      // Also covers a request that never gets an answer
+      if (Date.now() - last > STALE_MS) setMetrics(null);
       try {
         const m = await rpc.current!.metrics();
         if (alive) {
+          last = Date.now();
           setMetrics(m);
           setRpcError(null);
         }
@@ -162,6 +214,17 @@ export function Dashboard({ status, rpcUrl, settings }: { status: NodeStatus | n
     };
   }, [rpcUrl, status?.state]);
 
+  useEffect(() => {
+    let alive = true;
+    const tick = () => backend.diskInfo().then((d) => alive && setDisk(d), () => {});
+    tick();
+    const id = setInterval(tick, DISK_POLL_MS);
+    return () => {
+      alive = false;
+      clearInterval(id);
+    };
+  }, [status?.dataDir]);
+
   // Block reward depends only on the DAA score; recompute when it moves.
   const daaScore = metrics?.virtualDaaScore;
   useEffect(() => {
@@ -196,16 +259,30 @@ export function Dashboard({ status, rpcUrl, settings }: { status: NodeStatus | n
           <div className="actions">
             {running ? (
               <>
-                <button onClick={() => backend.restart()}>Restart</button>
-                <button onClick={() => backend.stop()}>Stop</button>
+                <button disabled={busy} onClick={() => act(backend.restart)}>Restart</button>
+                <button disabled={busy} onClick={() => act(backend.stop)}>Stop</button>
               </>
             ) : (
-              <button className="primary" onClick={() => backend.start()}>Start node</button>
+              <>
+                {status?.retryInSecs != null && <button disabled={busy} onClick={() => act(backend.stop)}>Stop retrying</button>}
+                <button className="primary" disabled={busy || state === "stopping"} onClick={() => act(backend.start)}>Start node</button>
+              </>
             )}
           </div>
         </div>
 
-        {status?.lastError && <div className="node-error">{status.lastError}</div>}
+        {(status?.lastError || actionError) && (
+          <div className="node-error">
+            {status?.lastError ?? actionError}
+            {status?.retryInSecs != null && ` Next attempt in ${status.retryInSecs} s.`}
+          </div>
+        )}
+        {disk?.lowSpace && (
+          <div className="node-error">
+            Only {formatBytes(disk.freeBytes ?? 0)} free on the drive of the data folder. The node stops when the drive is full.
+          </div>
+        )}
+        {status && !metrics?.isSynced && <SyncBar status={status} />}
         <div className="tiles">
           <Tile label="Uptime" value={formatUptime(status?.uptimeSecs ?? null)} />
           <Tile label="Network" value={metrics?.networkName.toUpperCase() ?? "KARLSEN-MAINNET"} />
@@ -251,13 +328,21 @@ export function Dashboard({ status, rpcUrl, settings }: { status: NodeStatus | n
           />
           <Tile label="Mempool" value={metrics ? formatInt(metrics.mempoolSize) : "—"} />
           <Tile label="UTXO Index" value={metrics ? (metrics.hasUtxoIndex ? "ENABLED" : "DISABLED") : "—"} />
+          <Tile
+            label="Chain Data"
+            value={disk ? formatBytes(disk.chainBytes) : "—"}
+            sub={disk?.freeBytes != null ? `${formatBytes(disk.freeBytes)} free` : undefined}
+            title={status?.dataDir}
+          />
         </div>
         {reach === "no" && (
           <div className="hint">
             No other node has connected to yours yet. Your node works fine for you, but if other nodes can reach it,
             it strengthens the Karlsen network:{" "}
             {settings?.upnpEnabled
-              ? `your router may not support UPnP or has it disabled. Forward TCP port ${port} on your router to this computer.`
+              ? `${status?.upnpMessage ?? "Your router may not support UPnP or has it disabled."} ${
+                  status?.upnpOk ? "Check whether a firewall on this computer blocks it, or forward" : "You can forward"
+                } TCP port ${port} on your router to this computer.`
               : `turn on UPnP in Settings, or forward TCP port ${port} on your router to this computer.`}
           </div>
         )}
@@ -297,9 +382,15 @@ export function Dashboard({ status, rpcUrl, settings }: { status: NodeStatus | n
       <section>
         <h2>Transaction Fee Estimates</h2>
         <div className="tiles">
-          <Tile label="Priority Fee Rate" value={chain ? formatFeeRate(chain.priorityFee) : "—"} sub={chain ? formatFeeTime(chain.priorityFee) : undefined} />
-          <Tile label="Normal Fee Rate" value={chain ? formatFeeRate(chain.normalFee) : "—"} sub={chain ? formatFeeTime(chain.normalFee) : undefined} />
-          <Tile label="Low Fee Rate" value={chain ? formatFeeRate(chain.lowFee) : "—"} sub={chain ? formatFeeTime(chain.lowFee) : undefined} />
+          {chain && sameFees(chain) ? (
+            <Tile label="Fee Rate" value={formatFeeRate(chain.lowFee)} sub="no extra fee needed" />
+          ) : (
+            <>
+              <Tile label="Priority Fee Rate" value={chain ? formatFeeRate(chain.priorityFee) : "—"} sub={chain ? formatFeeTime(chain.priorityFee) : undefined} />
+              <Tile label="Normal Fee Rate" value={chain ? formatFeeRate(chain.normalFee) : "—"} sub={chain ? formatFeeTime(chain.normalFee) : undefined} />
+              <Tile label="Low Fee Rate" value={chain ? formatFeeRate(chain.lowFee) : "—"} sub={chain ? formatFeeTime(chain.lowFee) : undefined} />
+            </>
+          )}
         </div>
         <div className="help">Fee = fee rate × transaction mass (grams). A simple one-input, two-output transfer is a few thousand grams.</div>
       </section>

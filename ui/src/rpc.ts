@@ -85,9 +85,9 @@ function withTimeout<T>(p: Promise<T>, what: string): Promise<T> {
 async function loadSdk(): Promise<Sdk> {
   if (!sdkPromise) {
     sdkPromise = (async () => {
-      const url = "/karlsen-wasm/karlsen.js";
+      const url = `/karlsen-wasm/karlsen.js?v=${__APP_VERSION__}`;
       const sdk = await import(/* @vite-ignore */ url);
-      await sdk.default({ module_or_path: "/karlsen-wasm/karlsen_bg.wasm" });
+      await sdk.default({ module_or_path: `/karlsen-wasm/karlsen_bg.wasm?v=${__APP_VERSION__}` });
       return sdk;
     })();
   }

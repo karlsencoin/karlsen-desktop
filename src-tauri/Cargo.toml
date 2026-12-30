@@ -1,12 +1,12 @@
 [package]
 name = "karlsen-desktop"
-version = "3.0.0"
+version = "3.1.0"
 description = "Karlsen Desktop - full node launcher, dashboard and wallet"
 authors = ["Karlsen Network"]
 license = "ISC"
 repository = "https://github.com/karlsencoin/karlsen-desktop"
 edition = "2021"
-rust-version = "1.80"
+rust-version = "1.85"
 
 [lib]
 name = "karlsen_desktop_lib"
@@ -20,17 +20,20 @@ tauri = { version = "2", features = ["tray-icon"] }
 tauri-plugin-shell = "2"
 tauri-plugin-opener = "2"
 tauri-plugin-single-instance = "2"
+tauri-plugin-dialog = "2"
+tauri-plugin-autostart = "2"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 tokio = { version = "1", features = ["time", "sync", "macros", "rt"] }
 anyhow = "1"
-log = "0.4"
 shared_child = "1.1"
+ureq = "3"
 
 [target.'cfg(windows)'.dependencies]
 windows-sys = { version = "0.59", features = [
     "Win32_Foundation",
     "Win32_Security",
+    "Win32_Storage_FileSystem",
     "Win32_System_JobObjects",
     "Win32_System_Threading",
 ] }
@@ -42,3 +45,7 @@ libc = "0.2"
 lto = true
 codegen-units = 1
 strip = true
+
+[dev-dependencies]
+tauri = { version = "2", features = ["test"] }
+tokio = { version = "1", features = ["rt-multi-thread"] }
